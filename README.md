@@ -48,6 +48,9 @@ assert_eq!("[0A.., 1B.., 2C..]", &format!("{:<4X}", HexList(list)));
 ## Safety and compatibility
 
 - **Zero `unsafe`.** Enforced crate-wide with `#![forbid(unsafe_code)]`.
+- **Formal verification.** Six Kani model-checking harnesses (`cargo kani`, run in CI) prove
+  panic-freedom, ASCII output bounds, and exact hex encoding for `hex_nibble`, `encode_16`,
+  `encode_slice`, `encode_shortened`, and the unbounded `usize` arithmetic in `fmt_hex`.
 - **Zero dependencies and `no_std`.** The crate depends only on `core` and sets an explicit MSRV of
   Rust `1.56`. The hex encoder uses fixed-size stack buffers with no heap allocations; pass a
   borrowed slice to `HexList` to avoid iterator-clone allocations.

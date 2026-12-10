@@ -14,6 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with `contents: read` permissions (tests, doctests, clippy, rustfmt, `cargo doc`,
   `thumbv6m-none-eabi` true `no_std` check, `wasm32-unknown-unknown` 32-bit check, and MSRV
   `1.56.0` test job).
+- Added six Kani formal verification harnesses (`cargo kani`, verified in CI) proving
+  panic-freedom, ASCII bounds, and exact output for `hex_nibble`, `encode_16`, `encode_slice`,
+  `encode_shortened`, and unbounded `usize` arithmetic in `fmt_hex`.
 - Added unit and deterministic zero-dependency property tests for byte-for-byte equivalence against
   `0.3.0` (`HexFmt` and `HexList`). The suite also covers small precision (`0..=2`), unlimited
   default width, 16-byte SIMD lane independence, alignment, padding, shortening, 1-4 byte UTF-8

@@ -252,16 +252,15 @@ fn write_fill(f: &mut Formatter<'_>, fill: char, mut count: usize) -> Result {
     Ok(())
 }
 
-#[inline]
-fn write_shortened<const ALPHA: u8>(
-    f: &mut Formatter<'_>,
+#[inline(always)]
+fn encode_shortened<const ALPHA: u8>(
     bytes: &[u8],
     left: usize,
     right: usize,
-) -> Result {
+    buf: &mut [u8; SMALL_BUF],
+) -> usize {
     debug_assert!(left + right + 2 <= SMALL_BUF);
-    let mut buf = [0u8; SMALL_BUF];
-    let mut pos = encode_slice::<ALPHA>(&bytes[..(left / 2)], &mut buf);
+    let mut pos = encode_slice::<ALPHA>(&bytes[..(left / 2)], buf);
     if left & 1 == 1 {
         buf[pos] = hex_nibble::<ALPHA>(bytes[left / 2] >> 4);
         pos += 1;
@@ -275,7 +274,38 @@ fn write_shortened<const ALPHA: u8>(
     }
     pos += encode_slice::<ALPHA>(&bytes[(bytes.len() - right / 2)..], &mut buf[pos..]);
     debug_assert_eq!(pos, left + right + 2);
+    pos
+}
+
+#[inline]
+fn write_shortened<const ALPHA: u8>(
+    f: &mut Formatter<'_>,
+    bytes: &[u8],
+    left: usize,
+    right: usize,
+) -> Result {
+    let mut buf = [0u8; SMALL_BUF];
+    let pos = encode_shortened::<ALPHA>(bytes, left, right, &mut buf);
     write_ascii(f, &buf[..pos])
+}
+
+#[inline(always)]
+fn padding_counts(missing: usize, align: Alignment) -> (usize, usize) {
+    match align {
+        Alignment::Left => (0, missing),
+        Alignment::Right => (missing, 0),
+        Alignment::Center => (missing / 2, missing - missing / 2),
+    }
+}
+
+#[inline(always)]
+fn shortening_counts(max_width: usize, align: Alignment) -> (usize, usize) {
+    let digits = max_width - ELLIPSIS.len();
+    match align {
+        Alignment::Left => (digits, 0),
+        Alignment::Right => (0, digits),
+        Alignment::Center => (digits - digits / 2, digits / 2),
+    }
 }
 
 #[inline]
@@ -296,11 +326,7 @@ fn fmt_hex<const ALPHA: u8>(bytes: &[u8], f: &mut Formatter<'_>) -> Result {
             return write_hex_bytes::<ALPHA>(f, bytes);
         }
         let fill = f.fill();
-        let (left, right) = match align {
-            Alignment::Left => (0, missing),
-            Alignment::Right => (missing, 0),
-            Alignment::Center => (missing / 2, missing - missing / 2),
-        };
+        let (left, right) = padding_counts(missing, align);
         let total = full_len + missing;
         if fill.is_ascii() && total <= SMALL_BUF {
             let mut buf = [fill as u8; SMALL_BUF];
@@ -316,12 +342,7 @@ fn fmt_hex<const ALPHA: u8>(bytes: &[u8], f: &mut Formatter<'_>) -> Result {
         return f.write_str(&ELLIPSIS[..max_width]);
     }
 
-    let digits = max_width - ELLIPSIS.len();
-    let (left, right) = match align {
-        Alignment::Left => (digits, 0),
-        Alignment::Right => (0, digits),
-        Alignment::Center => (digits - digits / 2, digits / 2),
-    };
+    let (left, right) = shortening_counts(max_width, align);
     if max_width <= SMALL_BUF {
         return write_shortened::<ALPHA>(f, bytes, left, right);
     }
@@ -807,5 +828,199 @@ mod tests {
         };
         assert!(write!(w, "{}", HexList(CountingIter(&calls))).is_err());
         assert_eq!(calls.get(), 0);
+    }
+}
+
+#[allow(unknown_lints, unexpected_cfgs)]
+mod kani_proofs {
+    #[cfg(kani)]
+    mod harnesses {
+        use super::super::{
+            encode_16, encode_shortened, encode_slice, hex_nibble, padding_counts,
+            shortening_counts, ELLIPSIS, LOWER_ALPHA, SMALL_BUF, UPPER_ALPHA,
+        };
+        use core::fmt::Alignment;
+
+        const HEX_LO: &[u8; 16] = b"0123456789abcdef";
+        const HEX_HI: &[u8; 16] = b"0123456789ABCDEF";
+
+        fn any_align() -> Alignment {
+            let k: u8 = kani::any();
+            match k % 3 {
+                0 => Alignment::Left,
+                1 => Alignment::Right,
+                _ => Alignment::Center,
+            }
+        }
+
+        fn ref_nibble(bytes: &[u8], idx: usize, upper: bool) -> u8 {
+            let b = bytes[idx / 2];
+            let nib = if idx & 1 == 0 { b >> 4 } else { b & 0x0f };
+            if upper {
+                HEX_HI[nib as usize]
+            } else {
+                HEX_LO[nib as usize]
+            }
+        }
+
+        #[kani::proof]
+        fn proof_hex_nibble_exact_and_ascii() {
+            let n: u8 = kani::any();
+            kani::assume(n < 16);
+
+            let lo = hex_nibble::<LOWER_ALPHA>(n);
+            let hi = hex_nibble::<UPPER_ALPHA>(n);
+
+            assert_eq!(lo, HEX_LO[n as usize]);
+            assert_eq!(hi, HEX_HI[n as usize]);
+            assert!(lo <= 0x7f);
+            assert!(hi <= 0x7f);
+        }
+
+        #[kani::proof]
+        fn proof_encode_16_exact_and_ascii() {
+            let src: [u8; 16] = kani::any();
+            let mut dst_lo = [0u8; 32];
+            let mut dst_hi = [0u8; 32];
+
+            encode_16::<LOWER_ALPHA>(&src, &mut dst_lo);
+            encode_16::<UPPER_ALPHA>(&src, &mut dst_hi);
+
+            let i: usize = kani::any();
+            kani::assume(i < 16);
+            assert_eq!(dst_lo[i * 2], HEX_LO[(src[i] >> 4) as usize]);
+            assert_eq!(dst_lo[i * 2 + 1], HEX_LO[(src[i] & 0x0f) as usize]);
+            assert_eq!(dst_hi[i * 2], HEX_HI[(src[i] >> 4) as usize]);
+            assert_eq!(dst_hi[i * 2 + 1], HEX_HI[(src[i] & 0x0f) as usize]);
+        }
+
+        #[kani::proof]
+        #[kani::unwind(17)]
+        fn proof_encode_slice_exact_and_bounds() {
+            let arr: [u8; 33] = kani::any();
+            let len: usize = kani::any();
+            kani::assume(len <= 33);
+
+            let mut dst_lo = [0u8; 66];
+            let mut dst_hi = [0u8; 66];
+            let n_lo = encode_slice::<LOWER_ALPHA>(&arr[..len], &mut dst_lo[..len * 2]);
+            let n_hi = encode_slice::<UPPER_ALPHA>(&arr[..len], &mut dst_hi[..len * 2]);
+
+            assert_eq!(n_lo, 2 * len);
+            assert_eq!(n_hi, 2 * len);
+            if len > 0 {
+                let i: usize = kani::any();
+                kani::assume(i < len);
+                assert_eq!(dst_lo[i * 2], HEX_LO[(arr[i] >> 4) as usize]);
+                assert_eq!(dst_lo[i * 2 + 1], HEX_LO[(arr[i] & 0x0f) as usize]);
+                assert_eq!(dst_hi[i * 2], HEX_HI[(arr[i] >> 4) as usize]);
+                assert_eq!(dst_hi[i * 2 + 1], HEX_HI[(arr[i] & 0x0f) as usize]);
+            }
+        }
+
+        #[kani::proof]
+        fn proof_fmt_hex_unbounded_arithmetic_and_bounds() {
+            let len: usize = kani::any();
+            kani::assume(len <= isize::MAX as usize);
+            let min_width: usize = kani::any();
+            let max_width: usize = kani::any();
+            let align = any_align();
+
+            let full_len = 2 * len;
+            if full_len <= max_width {
+                let missing = min_width.saturating_sub(full_len);
+                if missing > 0 {
+                    let (left, right) = padding_counts(missing, align);
+                    let total = full_len + missing;
+                    assert_eq!(left + right, missing);
+                    assert_eq!(total, min_width);
+                    if total <= SMALL_BUF {
+                        assert!(left + full_len <= SMALL_BUF);
+                    }
+                }
+            } else if max_width > ELLIPSIS.len() {
+                let (left, right) = shortening_counts(max_width, align);
+                assert!(len >= 2);
+                assert_eq!(left + right + ELLIPSIS.len(), max_width);
+                assert!(left + right <= full_len - 3);
+                assert!(left / 2 <= len - 2);
+                assert!(right / 2 <= len - 2);
+                assert!(len - right / 2 >= 2);
+                assert!(len - right / 2 - 1 >= 1);
+                if max_width <= SMALL_BUF {
+                    let pos_after_left = 2 * (left / 2) + (left & 1);
+                    assert_eq!(pos_after_left, left);
+                    let pos_after_mid = pos_after_left + 2 + (right & 1);
+                    assert!(pos_after_mid <= SMALL_BUF);
+                    assert!(SMALL_BUF - pos_after_mid >= 2 * (right / 2));
+                    assert_eq!(pos_after_mid + 2 * (right / 2), max_width);
+                }
+            }
+        }
+
+        #[kani::proof]
+        #[kani::unwind(10)]
+        fn proof_encode_shortened_panic_free_and_exact() {
+            let arr: [u8; 10] = kani::any();
+            let len: usize = kani::any();
+            kani::assume(len >= 2 && len <= 10);
+            let full_len = 2 * len;
+
+            let max_width: usize = kani::any();
+            kani::assume(max_width > ELLIPSIS.len() && max_width < full_len);
+
+            let (left, right) = shortening_counts(max_width, any_align());
+            let upper: bool = kani::any();
+
+            let mut buf = [0u8; SMALL_BUF];
+            let pos = if upper {
+                encode_shortened::<UPPER_ALPHA>(&arr[..len], left, right, &mut buf)
+            } else {
+                encode_shortened::<LOWER_ALPHA>(&arr[..len], left, right, &mut buf)
+            };
+
+            assert_eq!(pos, max_width);
+            assert_eq!(buf[left], b'.');
+            assert_eq!(buf[left + 1], b'.');
+
+            let idx: usize = kani::any();
+            kani::assume(idx < pos);
+            assert!(buf[idx] <= 0x7f);
+            if idx < left {
+                assert_eq!(buf[idx], ref_nibble(&arr[..len], idx, upper));
+            } else if idx >= left + 2 {
+                let r_offset = idx - (left + 2);
+                let src_nibble = full_len - right + r_offset;
+                assert_eq!(buf[idx], ref_nibble(&arr[..len], src_nibble, upper));
+            }
+        }
+
+        #[kani::proof]
+        #[kani::unwind(17)]
+        fn proof_encode_shortened_small_buf_boundary() {
+            let arr: [u8; 34] = kani::any();
+            let max_width: usize = kani::any();
+            kani::assume(max_width == SMALL_BUF - 1 || max_width == SMALL_BUF);
+
+            let (left, right) = shortening_counts(max_width, any_align());
+
+            let mut buf = [0u8; SMALL_BUF];
+            let pos = encode_shortened::<LOWER_ALPHA>(&arr, left, right, &mut buf);
+
+            assert_eq!(pos, max_width);
+            assert_eq!(buf[left], b'.');
+            assert_eq!(buf[left + 1], b'.');
+
+            let idx: usize = kani::any();
+            kani::assume(idx < pos);
+            assert!(buf[idx] <= 0x7f);
+            if idx < left {
+                assert_eq!(buf[idx], ref_nibble(&arr, idx, false));
+            } else if idx >= left + 2 {
+                let r_offset = idx - (left + 2);
+                let src_nibble = 2 * arr.len() - right + r_offset;
+                assert_eq!(buf[idx], ref_nibble(&arr, src_nibble, false));
+            }
+        }
     }
 }
