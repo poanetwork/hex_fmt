@@ -370,6 +370,11 @@ mod tests {
             LowerHex::fmt(self, f)
         }
     }
+    impl<'a> core::fmt::Display for RefList030<'a> {
+        fn fmt(&self, f: &mut Formatter<'_>) -> Result {
+            LowerHex::fmt(self, f)
+        }
+    }
     impl<'a> LowerHex for RefList030<'a> {
         fn fmt(&self, f: &mut Formatter<'_>) -> Result {
             f.debug_list()
@@ -712,6 +717,18 @@ mod tests {
                 assert_eq!(got, format!("[{}]", parts.join(", ")));
             }
             assert_eq!(
+                format!("{}", HexList(&items)),
+                format!("{}", RefList030(&items))
+            );
+            assert_eq!(
+                format!("{:?}", HexList(&items)),
+                format!("{:?}", RefList030(&items))
+            );
+            assert_eq!(
+                format!("{:#}", HexList(&items)),
+                format!("{:#}", RefList030(&items))
+            );
+            assert_eq!(
                 format!("{:#?}", HexList(&items)),
                 format!("{:#?}", RefList030(&items))
             );
@@ -775,7 +792,11 @@ mod tests {
         impl<'a> Iterator for CountingIter<'a> {
             type Item = [u8; 2];
             fn next(&mut self) -> Option<Self::Item> {
-                self.0.set(self.0.get() + 1);
+                let n = self.0.get();
+                if n >= 4 {
+                    return None;
+                }
+                self.0.set(n + 1);
                 Some([0xaa, 0xbb])
             }
         }

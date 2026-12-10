@@ -7,9 +7,9 @@
 `hex_fmt` provides zero-dependency, `no_std`, `#![forbid(unsafe_code)]` wrappers for byte slices
 and lists of byte slices that implement `Display`, `Debug`, `LowerHex`, and `UpperHex`. It respects
 standard Rust alignment, width, fill, and precision specifiers. The hex encoder writes through
-fixed-size stack buffers with no heap allocations of its own (cloning the iterator wrapped in
-`HexList` or writing into a growable target like `String` may still allocate; pass a borrowed slice
-to `HexList` for allocation-free traversal).
+fixed-size stack buffers with no heap allocations of its own. Cloning the iterator inside `HexList`
+or writing into a growable target like `String` may still allocate; pass a borrowed slice to
+`HexList` for allocation-free traversal.
 
 ```rust
 use hex_fmt::{HexFmt, HexList};
@@ -45,15 +45,15 @@ let list = &[[0x0a; 3], [0x1b; 3], [0x2c; 3]];
 assert_eq!("[0A.., 1B.., 2C..]", &format!("{:<4X}", HexList(list)));
 ```
 
-## Safety and Compatibility
+## Safety and compatibility
 
-- **Zero `unsafe`:** Enforced crate-wide with `#![forbid(unsafe_code)]`.
-- **Zero dependencies & `no_std`:** Depends only on `core`, with an explicit MSRV of Rust `1.56`.
-  The hex encoder itself uses fixed-size stack buffers with no heap allocations (pass a borrowed
-  slice to `HexList` to avoid iterator-clone allocations).
-- **Byte-for-byte `0.3.x` compatibility:** Verified in CI against a reference copy of `0.3.0`
-  formatting across slice lengths, widths, precisions, alignments, fill characters, and `HexList`
-  modes, and checked against published downstream crates (`libp2p-gossipsub`, `blsttc`,
+- **Zero `unsafe`.** Enforced crate-wide with `#![forbid(unsafe_code)]`.
+- **Zero dependencies and `no_std`.** The crate depends only on `core` and sets an explicit MSRV of
+  Rust `1.56`. The hex encoder uses fixed-size stack buffers with no heap allocations; pass a
+  borrowed slice to `HexList` to avoid iterator-clone allocations.
+- **Byte-for-byte `0.3.x` compatibility.** CI checks output against a reference copy of `0.3.0`
+  across slice lengths, widths, precisions, alignments, fill characters, and `HexList` modes.
+  Release validation also tested published downstream crates (`libp2p-gossipsub`, `blsttc`,
   `fedimint-threshold-crypto`, `threshold_crypto`, `casper-hashing`, `static-regular-grammar`).
 
 ## License
